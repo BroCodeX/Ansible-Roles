@@ -1,0 +1,56 @@
+---
+alertmanager_version: "0.34.2"
+alertmanager_arch: amd64
+alertmanager_download_url: "https://github.com/prometheus/alertmanager/releases/download/v{{ alertmanager_version }}/alertmanager-{{ alertmanager_version }}.linux-{{ alertmanager_arch }}.tar.gz"
+
+# Versioned binaries (same scheme as /usr/local/bin/prometheus-3.13.5), symlinked to the unversioned names
+alertmanager_install_dir: /usr/local/bin
+alertmanager_bin_path: "{{ alertmanager_install_dir }}/alertmanager-{{ alertmanager_version }}"
+alertmanager_amtool_path: "{{ alertmanager_install_dir }}/amtool-{{ alertmanager_version }}"
+
+alertmanager_user: alertmanager
+alertmanager_group: alertmanager
+alertmanager_config_dir: /etc/alertmanager
+alertmanager_data_dir: /var/lib/alertmanager
+
+alertmanager_listen_address: "127.0.0.1:9093"
+alertmanager_cluster_listen_address: ""   # empty = disable HA clustering
+alertmanager_external_url: ""
+alertmanager_retention: 120h
+alertmanager_extra_args: []
+
+alertmanager_state: started
+alertmanager_enabled: true
+
+# --- Alertmanager configuration ---
+alertmanager_resolve_timeout: 5m
+
+# Receivers. The default receiver has no integrations (alerts are only visible in the UI/API).
+# Override in group_vars/monitoring.yml with real ones (put secrets in ansible-vault), e.g.:
+# alertmanager_receivers:
+#   - name: default
+#   - name: telegram
+#     telegram_configs:
+#       - bot_token: "{{ vault_alertmanager_telegram_token }}"
+#         chat_id: -1001234567890
+#         parse_mode: HTML
+alertmanager_receivers:
+  - name: default
+
+alertmanager_route:
+  receiver: default
+  group_by: [alertname, cluster, namespace]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes: []
+
+alertmanager_inhibit_rules:
+  # A critical alert silences the warning of the same alert on the same target
+  - source_matchers: [severity="critical"]
+    target_matchers: [severity="warning"]
+    equal: [alertname, cluster, namespace, pod, node]
+  # Node down -> silence pod/node-level noise from that node
+  - source_matchers: [alertname="KubeNodeNotReady"]
+    target_matchers: [severity=~"warning|info"]
+    equal: [node]

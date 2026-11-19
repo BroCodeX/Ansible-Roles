@@ -1,0 +1,130 @@
+---
+- name: Create alertmanager group
+  ansible.builtin.group:
+    name: "{{ alertmanager_group }}"
+    system: true
+
+- name: Create alertmanager user
+  ansible.builtin.user:
+    name: "{{ alertmanager_user }}"
+    group: "{{ alertmanager_group }}"
+    shell: /sbin/nologin
+    create_home: false
+    system: true
+
+- name: Create alertmanager directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ alertmanager_group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ alertmanager_config_dir }}", owner: root, mode: "0750" }
+    - { path: "{{ alertmanager_data_dir }}", owner: "{{ alertmanager_user }}", mode: "0750" }
+
+- name: Check installed alertmanager version
+  ansible.builtin.stat:
+    path: "{{ alertmanager_bin_path }}"
+  register: alertmanager_bin_stat
+
+- name: Download and unpack alertmanager on the controller
+  when: not alertmanager_bin_stat.stat.exists
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  block:
+    - name: Create temp dir
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: alertmanager-
+      changed_when: false
+      register: alertmanager_tmp
+
+    - name: Download and unarchive release
+      ansible.builtin.unarchive:
+        src: "{{ alertmanager_download_url }}"
+        dest: "{{ alertmanager_tmp.path }}"
+        remote_src: true
+      changed_when: false
+      register: _alertmanager_dl
+      until: _alertmanager_dl is succeeded
+      retries: 5
+      delay: 2
+
+- name: Install alertmanager and amtool binaries (versioned)
+  ansible.builtin.copy:
+    src: "{{ alertmanager_tmp.path }}/alertmanager-{{ alertmanager_version }}.linux-{{ alertmanager_arch }}/{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - { src: alertmanager, dest: "{{ alertmanager_bin_path }}" }
+    - { src: amtool, dest: "{{ alertmanager_amtool_path }}" }
+  when: not alertmanager_bin_stat.stat.exists
+  notify: restart alertmanager
+
+- name: Symlink unversioned binaries
+  ansible.builtin.file:
+    src: "{{ item.src }}"
+    dest: "{{ alertmanager_install_dir }}/{{ item.name }}"
+    state: link
+    force: true
+  loop:
+    - { name: alertmanager, src: "{{ alertmanager_bin_path }}" }
+    - { name: amtool, src: "{{ alertmanager_amtool_path }}" }
+  notify: restart alertmanager
+
+- name: Remove temp dir
+  ansible.builtin.file:
+    path: "{{ alertmanager_tmp.path }}"
+    state: absent
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  check_mode: false
+  when: alertmanager_tmp.path is defined
+
+- name: Configure alertmanager
+  ansible.builtin.template:
+    src: alertmanager.yml.j2
+    dest: "{{ alertmanager_config_dir }}/alertmanager.yml"
+    owner: root
+    group: "{{ alertmanager_group }}"
+    mode: "0640"
+    backup: true
+    validate: "{{ alertmanager_amtool_path }} check-config %s"
+  notify: reload alertmanager
+
+- name: Install systemd unit
+  ansible.builtin.template:
+    src: alertmanager.service.j2
+    dest: /etc/systemd/system/alertmanager.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - reload systemd
+    - restart alertmanager
+
+- name: Flush handlers before starting
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure alertmanager is running and enabled
+  ansible.builtin.systemd:
+    name: alertmanager
+    state: "{{ alertmanager_state }}"
+    enabled: "{{ alertmanager_enabled }}"
+  when: not ansible_check_mode
+
+- name: Verify alertmanager is ready
+  ansible.builtin.uri:
+    url: "http://{{ alertmanager_listen_address }}/-/ready"
+    return_content: true
+  register: alertmanager_ready
+  until: alertmanager_ready.status == 200
+  retries: 10
+  delay: 3
+  changed_when: false
+  when: not ansible_check_mode

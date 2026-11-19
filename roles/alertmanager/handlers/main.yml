@@ -1,0 +1,19 @@
+---
+- name: Reload systemd
+  listen: reload systemd
+  ansible.builtin.systemd:
+    daemon_reload: true
+
+- name: Restart alertmanager
+  listen: restart alertmanager
+  ansible.builtin.systemd:
+    name: alertmanager
+    state: restarted
+  when: not ansible_check_mode
+
+- name: Reload alertmanager
+  listen: reload alertmanager
+  ansible.builtin.systemd:
+    name: alertmanager
+    state: reloaded
+  when: not ansible_check_mode

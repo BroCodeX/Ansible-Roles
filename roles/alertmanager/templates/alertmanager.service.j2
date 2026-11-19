@@ -1,0 +1,39 @@
+{{ ansible_managed | comment }}
+[Unit]
+Description=Prometheus Alertmanager {{ alertmanager_version }}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User={{ alertmanager_user }}
+Group={{ alertmanager_group }}
+ExecStart={{ alertmanager_bin_path }} \
+  --config.file={{ alertmanager_config_dir }}/alertmanager.yml \
+  --storage.path={{ alertmanager_data_dir }} \
+  --data.retention={{ alertmanager_retention }} \
+  --web.listen-address={{ alertmanager_listen_address }} \
+{% if alertmanager_cluster_listen_address %}
+  --cluster.listen-address={{ alertmanager_cluster_listen_address }} \
+{% else %}
+  --cluster.listen-address= \
+{% endif %}
+{% if alertmanager_external_url %}
+  --web.external-url={{ alertmanager_external_url }} \
+{% endif %}
+{% for arg in alertmanager_extra_args %}
+  {{ arg }} \
+{% endfor %}
+  --log.level=info
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths={{ alertmanager_data_dir }}
+
+[Install]
+WantedBy=multi-user.target
